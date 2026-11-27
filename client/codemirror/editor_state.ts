@@ -66,6 +66,7 @@ import {
 } from "./editing/editor_paste.ts";
 import { iosCompletionTapHandling } from "./editing/ios_completion.ts";
 import { iosEnterHandling } from "./editing/ios_enter.ts";
+import { iosFocusHandling } from "./editing/ios_focus.ts";
 import {
   customDeleteMarkupBackward,
   customEnterCommand,
@@ -246,6 +247,7 @@ export function buildSharedEditorExtensions(
     closeBrackets(),
     keyboardAwareTooltips,
     iosCompletionTapHandling(),
+    iosFocusHandling(),
     androidInputSelection(),
     buildEditorUpdateListener(client, mode),
   ];

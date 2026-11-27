@@ -1,25 +1,17 @@
 // `keyboard_viewport.ts` sets the variables and the class on touch devices.
-// Lock the document itself to the layout viewport so iOS WebKit cannot
-// natively scroll `html`/`body` or rubber-band the outer viewport behind
-// `#sb-root` when the on-screen keyboard is open.
 html.sb-viewport-tracked,
 html.sb-viewport-tracked body {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
   overscroll-behavior: none;
 }
 
+// Keep `#sb-root` in normal flow (`position: relative`) to avoid WebKit's
+// fixed-ancestor focus jump when the keyboard opens.
 html.sb-viewport-tracked #sb-root {
-  position: fixed;
-  left: 0;
-  right: 0;
+  position: relative;
   top: var(--sb-viewport-top, 0px);
   height: var(--sb-viewport-height, 100%);
 }
 
-// Block vertical panning on the top chrome so dragging it cannot shift the
-// visual viewport while the keyboard is open.
 html.sb-viewport-tracked #sb-top {
   touch-action: pan-x;
 }
@@ -31,10 +23,7 @@ html.sb-viewport-tracked .sb-modal-backdrop {
   height: var(--sb-viewport-height, 100%);
 }
 
-// The scroll-past-end padding would otherwise keep the scroller at least
-// 20em tall and push it over the keyboard bar once the keyboard is up.
-// `overscroll-behavior-y: contain` keeps editor overscroll from chaining out
-// to the visual viewport on iOS when the keyboard is open.
+// Cap scroll-past-end padding and keep overscroll inside the editor.
 html.sb-viewport-tracked #sb-main .cm-editor .cm-scroller {
   padding-bottom: min(20em, calc(var(--sb-viewport-height, 100vh) * 0.4));
   overscroll-behavior-y: contain;

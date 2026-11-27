@@ -1,0 +1,42 @@
+# Multi-stage local build for the slim image (linux/arm64, e.g. 64-bit Raspberry Pi).
+# Usage:
+#   docker buildx build --platform linux/arm64 -f Dockerfile.local \
+#     -t ghcr.io/fedorukol/silverbullet:latest-slim --load .
+
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM rust:1-bookworm AS backend
+WORKDIR /src
+COPY rust-toolchain.toml ./
+RUN rustup target add aarch64-unknown-linux-musl
+COPY . .
+COPY --from=frontend /src/client_bundle ./client_bundle
+COPY --from=frontend /src/version.json ./version.json
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release -p silverbullet --target aarch64-unknown-linux-musl && \
+    cp /src/target/aarch64-unknown-linux-musl/release/silverbullet /silverbullet
+
+FROM alpine:latest
+RUN apk add --no-cache git curl bash tini openssh-client
+
+ENV SB_HOSTNAME=0.0.0.0 \
+    SB_PORT=3000 \
+    SB_INSTALL_KIND=docker
+
+EXPOSE 3000
+HEALTHCHECK CMD curl --fail "http://localhost:$SB_PORT/.instance" || exit 1
+
+RUN echo "" > /etc/group && echo "root:x:0:0:root:/root:/bin/sh" > /etc/passwd
+
+ADD ./docker-entrypoint.sh /docker-entrypoint.sh
+COPY --from=backend /silverbullet /silverbullet
+RUN chmod +x /silverbullet /docker-entrypoint.sh
+
+ENTRYPOINT ["/sbin/tini", "--", "/docker-entrypoint.sh"]
