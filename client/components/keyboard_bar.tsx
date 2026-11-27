@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { useEffect, useLayoutEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client.ts";
 import {
   KEYBOARD_PRESENT_INSET,
@@ -92,18 +92,40 @@ export function KeyboardBar({
     markupSurfaces(client, client.editorView?.state).mobile;
   const parentNodes = useCursorContext(client, visible);
 
+  const prevLayoutRef = useRef({
+    editing: false,
+    visible: false,
+    visibleHeight: viewport.visibleHeight,
+  });
+
   // Shrinking the editor to make room for the keyboard (or rotating with it
-  // up) can leave the cursor below the fold.
+  // up) can leave the cursor below the fold. Only scroll when entering editing,
+  // showing the bar, or when the visible height meaningfully shrinks — never
+  // on minor twitches or growth, which would yank the user back to the cursor
+  // while they are scrolling.
   useEffect(() => {
-    if (!editing) return;
-    const view = client.editorView;
-    view.dispatch({
-      effects: EditorView.scrollIntoView(view.state.selection.main.head, {
-        y: "nearest",
-        yMargin: 24,
-      }),
+    const prev = prevLayoutRef.current;
+    const heightShrank = prev.visibleHeight - viewport.visibleHeight >= 20;
+    const shouldScroll =
+      editing && (!prev.editing || (visible && !prev.visible) || heightShrank);
+    prevLayoutRef.current = {
+      editing,
+      visible,
+      visibleHeight: viewport.visibleHeight,
+    };
+    if (!shouldScroll) return;
+
+    const frame = requestAnimationFrame(() => {
+      const view = client.editorView;
+      view.dispatch({
+        effects: EditorView.scrollIntoView(view.state.selection.main.head, {
+          y: "nearest",
+          yMargin: 24,
+        }),
+      });
     });
-  }, [editing, visible, viewport.visibleHeight]);
+    return () => cancelAnimationFrame(frame);
+  }, [client, editing, visible, viewport.visibleHeight]);
 
   if (!visible) return null;
 

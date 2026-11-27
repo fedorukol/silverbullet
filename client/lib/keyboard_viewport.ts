@@ -71,18 +71,31 @@ export function measureViewport(input: ViewportInput): {
   inset: number;
 } {
   if (input.virtualKeyboardHeight !== undefined) {
-    const inset = input.virtualKeyboardHeight;
-    return { top: 0, height: input.innerHeight - inset, inset };
+    const inset = Math.max(0, Math.round(input.virtualKeyboardHeight));
+    return {
+      top: 0,
+      height: Math.max(0, Math.round(input.innerHeight - inset)),
+      inset,
+    };
   }
   const vv = input.visualViewport;
   // Pinch zoom also shrinks the visual viewport; that is not a keyboard.
   if (!vv || Math.abs(vv.scale - 1) > 0.01) {
-    return { top: 0, height: input.layoutHeight, inset: 0 };
+    return { top: 0, height: Math.round(input.layoutHeight), inset: 0 };
   }
   // `innerHeight` shrinks with the keyboard on iOS 26 but not on iOS 27;
   // `clientHeight` is the stable layout height on both.
-  const inset = Math.max(0, input.layoutHeight - vv.offsetTop - vv.height);
-  return { top: vv.offsetTop, height: vv.height, inset };
+  // Do not subtract `vv.offsetTop`: panning the visual viewport shifts where
+  // the visible window sits inside the layout viewport, not how tall the
+  // keyboard is. Subtracting it made `inset` drop below KEYBOARD_PRESENT_INSET
+  // whenever iOS scrolled the visual viewport down, flickering the keyboard
+  // bar and yanking editor scroll back to the cursor.
+  const height = Math.max(0, Math.round(vv.height));
+  const inset = Math.max(0, Math.round(input.layoutHeight - vv.height));
+  // Clamp `offsetTop` to the valid pan range so iOS rubber-band overscroll
+  // (negative or past the bottom) never shoves `#sb-root` off-screen.
+  const top = Math.min(inset, Math.max(0, Math.round(vv.offsetTop)));
+  return { top, height, inset };
 }
 
 function measure() {
@@ -97,18 +110,33 @@ function measure() {
   });
 }
 
-function update() {
+let lastAppliedTop: number | undefined;
+let lastAppliedHeight: number | undefined;
+
+function applyViewport(): boolean {
   if (globalThis.scrollY !== 0) {
     globalThis.scrollTo(0, 0);
+    // WebKit updates `visualViewport.offsetTop` asynchronously after
+    // `scrollTo(0, 0)`. Applying the stale pre-reset offset now would jump
+    // `#sb-root` down for one frame and back up on the next; wait for the
+    // follow-up frame instead.
+    return true;
   }
   const { top, height, inset } = measure();
   const root = document.documentElement.style;
-  root.setProperty("--sb-viewport-top", `${top}px`);
-  root.setProperty("--sb-viewport-height", `${height}px`);
+  if (top !== lastAppliedTop) {
+    lastAppliedTop = top;
+    root.setProperty("--sb-viewport-top", `${top}px`);
+  }
+  if (height !== lastAppliedHeight) {
+    lastAppliedHeight = height;
+    root.setProperty("--sb-viewport-height", `${height}px`);
+  }
 
   const hardwareKeyboard =
     inset > SOFT_KEYBOARD_INSET ? false : state.hardwareKeyboard;
   setState({ keyboardInset: inset, visibleHeight: height, hardwareKeyboard });
+  return false;
 }
 
 function setState(next: KeyboardViewportState) {
@@ -143,20 +171,46 @@ export function installKeyboardViewport() {
   const vk = virtualKeyboard();
   if (vk) vk.overlaysContent = true;
 
-  const schedule = () => {
-    update();
-    // WebKit settles the final visual viewport a frame after the event.
-    requestAnimationFrame(update);
+  let pendingFrame = 0;
+  let settleFrame = 0;
+  let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const schedule = (withSettleFrame: boolean) => {
+    if (pendingFrame) return;
+    pendingFrame = requestAnimationFrame(() => {
+      pendingFrame = 0;
+      const deferred = applyViewport();
+      // WebKit settles the final visual viewport a frame after resize or a
+      // document scroll reset; coalesce to a single follow-up frame.
+      if ((deferred || withSettleFrame) && !settleFrame) {
+        settleFrame = requestAnimationFrame(() => {
+          settleFrame = 0;
+          applyViewport();
+        });
+      }
+    });
   };
-  globalThis.visualViewport?.addEventListener("resize", schedule);
-  globalThis.visualViewport?.addEventListener("scroll", schedule);
-  globalThis.addEventListener("resize", schedule);
-  globalThis.addEventListener("scroll", schedule);
-  vk?.addEventListener("geometrychange", schedule);
+  const onResize = () => schedule(true);
+  const onScroll = () => schedule(false);
+  // iOS WebKit can leave a non-zero visualViewport.offsetTop after the
+  // keyboard dismisses without firing a final scroll/resize event.
+  const onFocusOut = () => {
+    clearTimeout(focusOutTimer);
+    focusOutTimer = setTimeout(() => schedule(true), 100);
+  };
+
+  globalThis.visualViewport?.addEventListener("resize", onResize);
+  globalThis.visualViewport?.addEventListener("scroll", onScroll);
+  globalThis.addEventListener("resize", onResize);
+  globalThis.addEventListener("scroll", onScroll);
+  vk?.addEventListener("geometrychange", onResize);
+  document.addEventListener("focusout", onFocusOut);
   document.addEventListener("keydown", onKeyDown, true);
 
   document.documentElement.classList.add("sb-viewport-tracked");
-  update();
+  if (applyViewport()) {
+    schedule(false);
+  }
 }
 
 /**

@@ -21,14 +21,52 @@ test("iOS 26: innerHeight shrinks too, so the inset comes from clientHeight", ()
   ).toEqual({ top: 0, height: 377, inset: 337 });
 });
 
-test("a scrolled visual viewport keeps its offset", () => {
+test("a scrolled visual viewport keeps its offset and full keyboard inset", () => {
   expect(
     measureViewport({
       innerHeight: 1086,
       layoutHeight: 1124,
       visualViewport: { height: 784, offsetTop: 38, scale: 1 },
     }),
-  ).toEqual({ top: 38, height: 784, inset: 302 });
+  ).toEqual({ top: 38, height: 784, inset: 340 });
+});
+
+test("scrolling the visual viewport to the bottom does not collapse the keyboard inset", () => {
+  expect(
+    measureViewport({
+      innerHeight: 844,
+      layoutHeight: 844,
+      visualViewport: { height: 508, offsetTop: 336, scale: 1 },
+    }),
+  ).toEqual({ top: 336, height: 508, inset: 336 });
+});
+
+test("rubber-band overscroll offsets are clamped to the layout bounds", () => {
+  expect(
+    measureViewport({
+      innerHeight: 844,
+      layoutHeight: 844,
+      visualViewport: { height: 508, offsetTop: -24, scale: 1 },
+    }),
+  ).toEqual({ top: 0, height: 508, inset: 336 });
+
+  expect(
+    measureViewport({
+      innerHeight: 844,
+      layoutHeight: 844,
+      visualViewport: { height: 508, offsetTop: 380, scale: 1 },
+    }),
+  ).toEqual({ top: 336, height: 508, inset: 336 });
+});
+
+test("sub-pixel visual viewport measurements round to integer CSS pixels", () => {
+  expect(
+    measureViewport({
+      innerHeight: 844,
+      layoutHeight: 844,
+      visualViewport: { height: 507.6, offsetTop: 12.4, scale: 1 },
+    }),
+  ).toEqual({ top: 12, height: 508, inset: 336 });
 });
 
 test("pinch zoom is not mistaken for a keyboard", () => {
